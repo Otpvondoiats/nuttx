@@ -614,23 +614,35 @@ static bool sensor_is_updated(FAR struct sensor_upperhalf_s *upper,
 static void sensor_catch_up(FAR struct sensor_upperhalf_s *upper,
                             FAR struct sensor_user_s *user)
 {
+  size_t tailpos;
   uint32_t generation;
-  long delta;
+  int64_t delta;
 
-  circbuf_peek(&upper->timing, &generation, TIMING_BUF_ESIZE);
-  delta = (long long)generation - user->state.generation;
-  if (delta > 0)
+  /* Only skip ahead when the user's next slot has been overwritten.  A user
+   * lagging behind the producer but still inside the ring must keep its
+   * position, or the same sample would be delivered twice.
+   */
+
+  tailpos = upper->timing.tail / TIMING_BUF_ESIZE;
+  if (tailpos <= user->bufferpos)
     {
-      user->bufferpos = upper->timing.tail / TIMING_BUF_ESIZE;
-      if (user->state.interval == UINT32_MAX)
+      return;
+    }
+
+  user->bufferpos = tailpos;
+  circbuf_peek(&upper->timing, &generation, TIMING_BUF_ESIZE);
+  if (user->state.interval == UINT32_MAX)
+    {
+      user->state.generation = generation - 1;
+    }
+  else
+    {
+      delta = (int32_t)(generation - user->state.generation);
+      delta -= upper->state.min_interval >> 1;
+      if (delta > 0)
         {
-          user->state.generation = generation - 1;
-        }
-      else
-        {
-          delta -= upper->state.min_interval >> 1;
-          user->state.generation += ROUND_DOWN(delta,
-                                               user->state.interval);
+          user->state.generation +=
+            ROUND_DOWN(delta, user->state.interval);
         }
     }
 }
